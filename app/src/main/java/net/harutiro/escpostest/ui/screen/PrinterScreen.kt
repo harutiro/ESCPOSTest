@@ -41,8 +41,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.ui.unit.dp
 import net.harutiro.escpostest.ui.theme.ESCPOSTestTheme
-import net.harutiro.escpostest.viewmodel.PaperSize
-import net.harutiro.escpostest.viewmodel.PrinterViewModel
+import net.harutiro.escpostest.domain.entity.PaperSize
+import net.harutiro.escpostest.presentation.viewmodel.PrinterViewModel
 
 @Composable
 fun PrinterScreen(
@@ -65,61 +65,65 @@ fun PrinterScreen(
     ) {
         // Connection Status
         ConnectionStatusCard(
-            isConnected = uiState.isConnected,
-            connectionType = uiState.connectionType?.name,
-            connectedDevice = uiState.connectedDevice,
+            isConnected = uiState.connectionState.isConnected,
+            connectionType = uiState.connectionState.connectedDevice?.type?.name,
+            connectedDevice = uiState.connectionState.connectedDevice?.name ?: "",
         )
 
-        // USB Devices
-        UsbDeviceListCard(
-            devices = uiState.availableUsbDevices,
+        // USB and Bluetooth Devices
+        DeviceListCard(
+            devices = uiState.devices.availableDevices,
+            isBluetoothEnabled = uiState.devices.isBluetoothEnabled,
             onDeviceSelect = { device ->
-                viewModel.requestPermissionAndConnect(context, device)
-            },
-        )
-
-        // Bluetooth Devices
-        BluetoothDeviceListCard(
-            devices = uiState.availableBluetoothDevices,
-            isBluetoothEnabled = uiState.isBluetoothEnabled,
-            onDeviceSelect = { device ->
-                viewModel.connectToBluetoothDevice(device)
+                viewModel.handleEvent(net.harutiro.escpostest.presentation.state.PrinterUiEvent.ConnectToDevice(device))
             },
             onRefresh = {
-                viewModel.scanForDevices(context)
+                viewModel.handleEvent(net.harutiro.escpostest.presentation.state.PrinterUiEvent.ScanDevices)
             },
         )
 
         // Print Text Input
         PrintTextCard(
             printText = uiState.printText,
-            onTextChange = viewModel::updatePrintText,
-            onPrintClick = viewModel::printText,
-            isConnected = uiState.isConnected,
-            isBold = uiState.isBold,
-            isDoubleSize = uiState.isDoubleSize,
-            useImageMode = uiState.useImageMode,
-            paperSize = uiState.paperSize,
-            onBoldChange = viewModel::updateBoldSetting,
-            onDoubleSizeChange = viewModel::updateDoubleSizeSetting,
-            onImageModeChange = viewModel::updateImageModeSetting,
-            onPaperSizeChange = viewModel::updatePaperSize,
+            onTextChange = { text ->
+                viewModel.handleEvent(net.harutiro.escpostest.presentation.state.PrinterUiEvent.UpdatePrintText(text))
+            },
+            onPrintClick = {
+                viewModel.handleEvent(net.harutiro.escpostest.presentation.state.PrinterUiEvent.PrintText)
+            },
+            isConnected = uiState.connectionState.isConnected,
+            isBold = uiState.printSettings.isBold,
+            isDoubleSize = uiState.printSettings.isDoubleSize,
+            useImageMode = uiState.printSettings.useImageMode,
+            paperSize = uiState.printSettings.paperSize,
+            onBoldChange = { isBold ->
+                viewModel.handleEvent(net.harutiro.escpostest.presentation.state.PrinterUiEvent.UpdateBoldSetting(isBold))
+            },
+            onDoubleSizeChange = { isDoubleSize ->
+                viewModel.handleEvent(net.harutiro.escpostest.presentation.state.PrinterUiEvent.UpdateDoubleSizeSetting(isDoubleSize))
+            },
+            onImageModeChange = { useImageMode ->
+                viewModel.handleEvent(net.harutiro.escpostest.presentation.state.PrinterUiEvent.UpdateImageModeSetting(useImageMode))
+            },
+            onPaperSizeChange = { paperSize ->
+                viewModel.handleEvent(net.harutiro.escpostest.presentation.state.PrinterUiEvent.UpdatePaperSize(paperSize))
+            },
         )
 
         // Advanced Print Functions
         AdvancedPrintCard(
-            isConnected = uiState.isConnected,
+            isConnected = uiState.connectionState.isConnected,
             onPrintQRCode = { text ->
-                viewModel.printQRCode(text)
+                viewModel.handleEvent(net.harutiro.escpostest.presentation.state.PrinterUiEvent.PrintQRCode(text))
             },
             onPrintBarcode = { data ->
-                viewModel.printBarcode(data)
+                viewModel.handleEvent(net.harutiro.escpostest.presentation.state.PrinterUiEvent.PrintBarcode(data))
             },
             onPrintImage = onImageSelect,
         )
 
         // Status Message
-        StatusCard(statusMessage = uiState.statusMessage)
+        StatusCard(statusMessage = uiState.connectionState.statusMessage)
     }
 }
 
@@ -165,6 +169,109 @@ private fun ConnectionStatusCard(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceListCard(
+    devices: List<net.harutiro.escpostest.domain.entity.PrinterDevice>,
+    isBluetoothEnabled: Boolean,
+    onDeviceSelect: (net.harutiro.escpostest.domain.entity.PrinterDevice) -> Unit,
+    onRefresh: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "利用可能なデバイス",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Button(onClick = onRefresh) {
+                    Text("更新")
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (!isBluetoothEnabled) {
+                Text(
+                    text = "Bluetoothが無効です",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            if (devices.isEmpty()) {
+                Text(
+                    text = "デバイスが見つかりません",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.height(150.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(devices) { device ->
+                        PrinterDeviceItem(
+                            device = device,
+                            onSelect = { onDeviceSelect(device) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrinterDeviceItem(
+    device: net.harutiro.escpostest.domain.entity.PrinterDevice,
+    onSelect: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface,
+            ),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(
+                    text = device.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = "${device.type} - ${device.id}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(
+                onClick = onSelect,
+                enabled = !device.isConnected,
+            ) {
+                Text(if (device.isConnected) "接続済み" else "接続")
             }
         }
     }
