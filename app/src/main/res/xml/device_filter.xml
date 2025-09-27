@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<resources>
+    <!-- Generic USB printer filter -->
+    <usb-device class="7" subclass="1" protocol="1" />
+    <usb-device class="7" subclass="1" protocol="2" />
+    <!-- Alternative: specific vendor/product IDs can be added here -->
+    <!-- Example for common thermal printer vendor IDs -->
+    <!-- <usb-device vendor-id="1046" product-id="20497" /> -->
+</resources>
