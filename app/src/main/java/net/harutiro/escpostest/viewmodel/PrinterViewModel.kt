@@ -35,6 +35,11 @@ enum class ConnectionType {
     BLUETOOTH,
 }
 
+enum class PaperSize(val displayName: String, val widthPixels: Int) {
+    MM58("58mm", 384),
+    MM80("80mm", 576),
+}
+
 data class PrinterUiState(
     val isConnected: Boolean = false,
     val connectionType: ConnectionType? = null,
@@ -46,6 +51,9 @@ data class PrinterUiState(
     val isBold: Boolean = false,
     val isDoubleSize: Boolean = false,
     val isBluetoothEnabled: Boolean = false,
+    // 日本語対応のため画像モードをデフォルトに
+    val useImageMode: Boolean = true,
+    val paperSize: PaperSize = PaperSize.MM58,
 )
 
 class PrinterViewModel : ViewModel() {
@@ -417,6 +425,14 @@ class PrinterViewModel : ViewModel() {
         _uiState.value = _uiState.value.copy(isDoubleSize = isDoubleSize)
     }
 
+    fun updateImageModeSetting(useImageMode: Boolean) {
+        _uiState.value = _uiState.value.copy(useImageMode = useImageMode)
+    }
+
+    fun updatePaperSize(paperSize: PaperSize) {
+        _uiState.value = _uiState.value.copy(paperSize = paperSize)
+    }
+
     fun printText() {
         viewModelScope.launch {
             if (!_uiState.value.isConnected) {
@@ -431,68 +447,47 @@ class PrinterViewModel : ViewModel() {
             }
 
             try {
-                // ESC/POS Commands
-                val escPosCommands =
-                    buildString {
-                        append("\u001B@") // Initialize printer
+                val bytes =
+                    if (_uiState.value.useImageMode) {
+                        // 画像モード: テキストを画像として印刷
+                        val fontSize = if (_uiState.value.isDoubleSize) 32f else 24f
+                        val paperWidth = _uiState.value.paperSize.widthPixels
+                        val commands = mutableListOf<Byte>()
+                        commands.addAll(ESCPOSCommands.initialize().toList())
+                        commands.addAll(ESCPOSCommands.printTextAsImage(text, fontSize, _uiState.value.isBold, paperWidth).toList())
+                        commands.addAll(ESCPOSCommands.lineFeed().toList())
+                        commands.addAll(ESCPOSCommands.partialCut().toList())
+                        commands.toByteArray()
+                    } else {
+                        // 従来のESC/POSコマンドモード
+                        val escPosCommands =
+                            buildString {
+                                append("\u001B@") // Initialize printer
 
-                        // Apply text formatting
-                        if (_uiState.value.isBold) {
-                            append("\u001BE\u0001") // Bold on
-                        }
-
-                        if (_uiState.value.isDoubleSize) {
-                            append("\u001B!\u0011") // Double size on
-                        }
-
-                        append(text)
-                        append("\n")
-
-                        // Reset formatting
-                        append("\u001B!\u0000") // Reset text formatting
-                        append("\u001BE\u0000") // Bold off
-
-                        append("\n\n") // Additional line feeds
-                        append("\u001D\u0056\u0041\u0010") // Cut paper
-                    }
-
-                val bytes = escPosCommands.toByteArray(Charsets.UTF_8)
-
-                when (_uiState.value.connectionType) {
-                    ConnectionType.USB -> {
-                        outEndpoint?.let { endpoint ->
-                            usbDeviceConnection?.let { connection ->
-                                val bytesTransferred =
-                                    connection.bulkTransfer(
-                                        endpoint,
-                                        bytes,
-                                        bytes.size,
-                                        5000,
-                                    )
-
-                                if (bytesTransferred >= 0) {
-                                    updateStatusMessage("USB: Printed successfully ($bytesTransferred bytes)")
-                                } else {
-                                    updateStatusMessage("USB: Print failed (bytesTransferred: $bytesTransferred)")
+                                // Apply text formatting
+                                if (_uiState.value.isBold) {
+                                    append("\u001BE\u0001") // Bold on
                                 }
+
+                                if (_uiState.value.isDoubleSize) {
+                                    append("\u001B!\u0011") // Double size on
+                                }
+
+                                append(text)
+                                append("\n")
+
+                                // Reset formatting
+                                append("\u001B!\u0000") // Reset text formatting
+                                append("\u001BE\u0000") // Bold off
+
+                                append("\n\n") // Additional line feeds
+                                append("\u001D\u0056\u0041\u0010") // Cut paper
                             }
-                        } ?: run {
-                            updateStatusMessage("No USB output endpoint available")
-                        }
+                        escPosCommands.toByteArray(Charsets.UTF_8)
                     }
-                    ConnectionType.BLUETOOTH -> {
-                        bluetoothOutputStream?.let { outputStream ->
-                            outputStream.write(bytes)
-                            outputStream.flush()
-                            updateStatusMessage("Bluetooth: Printed successfully (${bytes.size} bytes)")
-                        } ?: run {
-                            updateStatusMessage("No Bluetooth output stream available")
-                        }
-                    }
-                    null -> {
-                        updateStatusMessage("No device connected")
-                    }
-                }
+
+                sendDataToPrinter(bytes)
+                updateStatusMessage("Text printed successfully (${if (_uiState.value.useImageMode) "Image Mode" else "Text Mode"})")
             } catch (e: Exception) {
                 updateStatusMessage("Print error: ${e.message}")
             }

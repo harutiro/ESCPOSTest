@@ -18,9 +18,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,6 +41,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.ui.unit.dp
 import net.harutiro.escpostest.ui.theme.ESCPOSTestTheme
+import net.harutiro.escpostest.viewmodel.PaperSize
 import net.harutiro.escpostest.viewmodel.PrinterViewModel
 
 @Composable
@@ -94,8 +98,12 @@ fun PrinterScreen(
             isConnected = uiState.isConnected,
             isBold = uiState.isBold,
             isDoubleSize = uiState.isDoubleSize,
+            useImageMode = uiState.useImageMode,
+            paperSize = uiState.paperSize,
             onBoldChange = viewModel::updateBoldSetting,
             onDoubleSizeChange = viewModel::updateDoubleSizeSetting,
+            onImageModeChange = viewModel::updateImageModeSetting,
+            onPaperSizeChange = viewModel::updatePaperSize,
         )
 
         // Advanced Print Functions
@@ -252,8 +260,12 @@ private fun PrintTextCard(
     isConnected: Boolean,
     isBold: Boolean,
     isDoubleSize: Boolean,
+    useImageMode: Boolean,
+    paperSize: PaperSize,
     onBoldChange: (Boolean) -> Unit,
     onDoubleSizeChange: (Boolean) -> Unit,
+    onImageModeChange: (Boolean) -> Unit,
+    onPaperSizeChange: (PaperSize) -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -314,6 +326,57 @@ private fun PrintTextCard(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(start = 4.dp),
                 )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = useImageMode,
+                    onCheckedChange = onImageModeChange,
+                )
+                Text(
+                    text = "画像モード（日本語対応）",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
+
+            // Paper Size Selection
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "用紙サイズ:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+
+                var expanded by remember { mutableStateOf(false) }
+
+                TextButton(
+                    onClick = { expanded = true },
+                ) {
+                    Text(text = paperSize.displayName)
+                }
+
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                ) {
+                    PaperSize.entries.forEach { size ->
+                        DropdownMenuItem(
+                            text = { Text(size.displayName) },
+                            onClick = {
+                                onPaperSizeChange(size)
+                                expanded = false
+                            },
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

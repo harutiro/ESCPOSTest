@@ -1,7 +1,10 @@
 package net.harutiro.escpostest.escpos
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 
 /**
  * ESC/POSコマンドを生成するクラス
@@ -424,5 +427,230 @@ object ESCPOSCommands {
         commands.addAll(barcodeData.toList())
 
         return commands.toByteArray()
+    }
+
+    /**
+     * 日本語テキストを画像として印刷するコマンド
+     * サーマルプリンターに日本語フォントが入っていない場合に使用
+     * @param text 印刷するテキスト
+     * @param fontSize フォントサイズ（デフォルト: 24）
+     * @param isBold 太字かどうか（デフォルト: false）
+     * @param maxWidth 最大幅（デフォルト: 384ピクセル、58mm用紙対応）
+     * @return テキスト画像印刷コマンドのバイト配列
+     */
+    fun printTextAsImage(
+        text: String,
+        fontSize: Float = 24f,
+        isBold: Boolean = false,
+        // 58mm用紙: 384px, 80mm用紙: 576px
+        maxWidth: Int = 384,
+    ): ByteArray {
+        val bitmap = createTextBitmap(text, fontSize, isBold, maxWidth)
+        return printBitmap(bitmap, maxWidth)
+    }
+
+    /**
+     * テキストからビットマップを生成
+     * @param text テキスト
+     * @param fontSize フォントサイズ
+     * @param isBold 太字かどうか
+     * @param maxWidth 最大幅
+     * @return 生成されたビットマップ
+     */
+    private fun createTextBitmap(
+        text: String,
+        fontSize: Float,
+        isBold: Boolean,
+        maxWidth: Int,
+    ): Bitmap {
+        // ペイントの設定
+        val paint =
+            Paint().apply {
+                color = Color.BLACK
+                textSize = fontSize
+                typeface = if (isBold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                isAntiAlias = true
+            }
+
+        // テキストを行に分割
+        val lines = splitTextToLines(text, paint, maxWidth.toFloat())
+
+        // 必要な高さを計算
+        val lineHeight = paint.fontMetrics.let { it.bottom - it.top + it.leading }
+        val totalHeight = (lines.size * lineHeight + 20).toInt() // 余白を追加
+
+        // ビットマップを作成
+        val bitmap = Bitmap.createBitmap(maxWidth, totalHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        // 背景を白で塗りつぶし
+        canvas.drawColor(Color.WHITE)
+
+        // テキストを描画
+        var y = -paint.fontMetrics.top + 10 // 上部余白
+        for (line in lines) {
+            canvas.drawText(line, 10f, y, paint) // 左端余白
+            y += lineHeight
+        }
+
+        return bitmap
+    }
+
+    /**
+     * テキストを指定幅に収まるように行分割
+     * 日本語と英語の混在テキストに対応
+     * @param text 分割するテキスト
+     * @param paint ペイント設定
+     * @param maxWidth 最大幅
+     * @return 分割された行のリスト
+     */
+    private fun splitTextToLines(
+        text: String,
+        paint: Paint,
+        maxWidth: Float,
+    ): List<String> {
+        val lines = mutableListOf<String>()
+        val margin = 20f // 左右余白
+        val availableWidth = maxWidth - margin
+
+        // 改行文字で事前に分割
+        val paragraphs = text.split("\n")
+
+        for (paragraph in paragraphs) {
+            if (paragraph.isEmpty()) {
+                lines.add("")
+                continue
+            }
+
+            // 日本語と英語の混在テキストを処理
+            val paragraphLines = splitMixedLanguageText(paragraph, paint, availableWidth)
+            lines.addAll(paragraphLines)
+        }
+
+        return lines
+    }
+
+    /**
+     * 日本語と英語が混在するテキストを分割
+     * @param text 分割するテキスト
+     * @param paint ペイント設定
+     * @param maxWidth 最大幅
+     * @return 分割された行のリスト
+     */
+    private fun splitMixedLanguageText(
+        text: String,
+        paint: Paint,
+        maxWidth: Float,
+    ): List<String> {
+        val lines = mutableListOf<String>()
+        var currentLine = ""
+        var i = 0
+
+        while (i < text.length) {
+            val char = text[i]
+
+            // 英単語の場合は単語単位で処理
+            if (char.isLetterOrDigit() && char.code < 128) {
+                val wordStart = i
+                while (i < text.length &&
+                    (text[i].isLetterOrDigit() || text[i] == '\'' || text[i] == '-') &&
+                    text[i].code < 128
+                ) {
+                    i++
+                }
+                val word = text.substring(wordStart, i)
+
+                val testLine = if (currentLine.isEmpty()) word else "$currentLine$word"
+                val width = paint.measureText(testLine)
+
+                if (width <= maxWidth) {
+                    currentLine = testLine
+                } else {
+                    if (currentLine.isNotEmpty()) {
+                        lines.add(currentLine.trim())
+                        currentLine = word
+                    } else {
+                        // 単語が長すぎる場合は文字単位で分割
+                        val charLines = splitByCharacter(word, paint, maxWidth)
+                        lines.addAll(charLines.dropLast(1))
+                        currentLine = charLines.last()
+                    }
+                }
+                continue
+            }
+
+            // 空白の処理
+            if (char.isWhitespace()) {
+                val testLine = "$currentLine$char"
+                val width = paint.measureText(testLine)
+
+                if (width <= maxWidth) {
+                    currentLine = testLine
+                } else {
+                    if (currentLine.isNotEmpty()) {
+                        lines.add(currentLine.trim())
+                        currentLine = ""
+                    }
+                }
+                i++
+                continue
+            }
+
+            // 日本語文字や記号は文字単位で処理
+            val testLine = "$currentLine$char"
+            val width = paint.measureText(testLine)
+
+            if (width <= maxWidth) {
+                currentLine = testLine
+            } else {
+                if (currentLine.isNotEmpty()) {
+                    lines.add(currentLine)
+                }
+                currentLine = char.toString()
+            }
+            i++
+        }
+
+        if (currentLine.isNotEmpty()) {
+            lines.add(currentLine.trim())
+        }
+
+        return lines.filter { it.isNotEmpty() }
+    }
+
+    /**
+     * 文字列を文字単位で分割
+     * @param text 分割する文字列
+     * @param paint ペイント設定
+     * @param maxWidth 最大幅
+     * @return 分割された行のリスト
+     */
+    private fun splitByCharacter(
+        text: String,
+        paint: Paint,
+        maxWidth: Float,
+    ): List<String> {
+        val lines = mutableListOf<String>()
+        var currentLine = ""
+
+        for (char in text) {
+            val testLine = currentLine + char
+            val width = paint.measureText(testLine)
+
+            if (width <= maxWidth) {
+                currentLine = testLine
+            } else {
+                if (currentLine.isNotEmpty()) {
+                    lines.add(currentLine)
+                }
+                currentLine = char.toString()
+            }
+        }
+
+        if (currentLine.isNotEmpty()) {
+            lines.add(currentLine)
+        }
+
+        return lines
     }
 }
